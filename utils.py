@@ -23,7 +23,7 @@ def plot_results(
     base_name_series='series',
     benchmark_label='Benchmark',
 ):
-    N = len(np.array([item for sublist in benchmark_series for item in sublist]).cumsum())
+    from matplotlib.colors import ListedColormap
 
     if not os.path.exists(path2save):
         os.makedirs(path2save)
@@ -31,46 +31,65 @@ def plot_results(
     if not target_balances:
         return
 
-    for i in range(0, len(target_balances)):
-        current_range = np.arange(0, N)
-        current_ts = np.zeros(N)
-        current_ts2 = np.zeros(N)
+    # Prepare data for combined plotting
+    n_periods = len(target_balances)
 
+    # Create allocation matrix for heatmap
+    allocation_matrix = np.array(target_balances).T  # Shape: (n_assets, n_periods)
+
+    # Calculate cumulative returns for all periods
+    benchmark_cumsum = []
+    target_cumsum = []
+
+    for i in range(n_periods):
         ts_benchmark = np.array([item for sublist in benchmark_series[: i + 1] for item in sublist]).cumsum()
         ts_target = np.array([item for sublist in target_series[: i + 1] for item in sublist]).cumsum()
+        benchmark_cumsum.append(ts_benchmark[-1] if len(ts_benchmark) > 0 else 0)
+        target_cumsum.append(ts_target[-1] if len(ts_target) > 0 else 0)
 
-        t = len(ts_benchmark)
-        current_ts[:t] = ts_benchmark
-        current_ts2[:t] = ts_target
+    # Create time steps for x-axis
+    time_steps = np.arange(n_periods) * 90  # Assuming 90-day windows
 
-        current_ts[current_ts == 0] = ts_benchmark[-1]
-        current_ts2[current_ts2 == 0] = ts_target[-1]
+    fig = plt.figure(figsize=(15, 10))
 
-        fig = plt.figure(figsize=(12, 10))
+    # Top plot: Allocation heatmap
+    ax_allocation = fig.add_subplot(2, 1, 1)
 
-        ax_weights = fig.add_subplot(2, 1, 1)
-        ax_weights.bar(np.arange(n_assets), target_balances[i], color='grey')
-        ax_weights.set_title(f"{name2plot if name2plot else 'Target portfolio'} Allocation")
-        ax_weights.set_xlabel('Asset')
-        ax_weights.set_ylabel('Portfolio Weight')
-        ax_weights.set_xticks(np.arange(n_assets))
-        ax_weights.set_xticklabels(list(columns), rotation='vertical')
+    # Create colormap
+    cmap = plt.cm.viridis
+    im = ax_allocation.imshow(allocation_matrix, cmap=cmap, aspect='auto', interpolation='nearest')
 
-        ax_returns = fig.add_subplot(2, 1, 2)
-        plt.colormaps = current_cmap
-        ax_returns.plot(current_range[:t], current_ts[:t], color='black', label=benchmark_label)
-        ax_returns.plot(current_range[:t], current_ts2[:t], color='red', label=name2plot if name2plot else 'Target portfolio')
-        ax_returns.plot(current_range[t:], current_ts[t:], ls='--', lw=0.1, color='black')
-        ax_returns.set_title('Cumulative Returns vs Benchmark')
-        ax_returns.set_xlabel('Time Step')
-        ax_returns.set_ylabel('Cumulative Return')
-        ax_returns.set_autoscale_on(False)
-        ax_returns.set_ylim([-1, 1])
-        ax_returns.legend()
-        ax_returns.grid(alpha=0.3)
+    # Set labels and ticks
+    ax_allocation.set_xlabel('Time Step')
+    ax_allocation.set_ylabel('Assets')
+    ax_allocation.set_title(f"{name2plot if name2plot else 'Target portfolio'} Allocation Over Time")
 
-        fig.tight_layout()
-        fig.savefig(os.path.join(path2save, f"{base_name_series}{i}.jpg"))
+    # Set x-axis ticks to show time steps
+    ax_allocation.set_xticks(range(n_periods))
+    ax_allocation.set_xticklabels([f"{step}" for step in time_steps])
+
+    # Set y-axis ticks to show asset names
+    ax_allocation.set_yticks(range(n_assets))
+    ax_allocation.set_yticklabels(list(columns))
+
+    # Add colorbar
+    cbar = plt.colorbar(im, ax=ax_allocation)
+    cbar.set_label('Portfolio Weight')
+
+    # Bottom plot: Cumulative returns
+    ax_returns = fig.add_subplot(2, 1, 2)
+
+    ax_returns.plot(time_steps, benchmark_cumsum, color='black', label=benchmark_label, linewidth=2, marker='o')
+    ax_returns.plot(time_steps, target_cumsum, color='red', label=name2plot if name2plot else 'Target portfolio', linewidth=2, marker='s')
+
+    ax_returns.set_title('Cumulative Returns vs Benchmark')
+    ax_returns.set_xlabel('Time Step')
+    ax_returns.set_ylabel('Cumulative Return')
+    ax_returns.legend()
+    ax_returns.grid(alpha=0.3)
+
+    fig.tight_layout()
+    fig.savefig(os.path.join(path2save, f"{base_name_series}_combined.jpg"))
 
 
 def portfolio(returns, weights):
