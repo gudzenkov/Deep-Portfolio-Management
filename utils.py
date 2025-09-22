@@ -22,6 +22,7 @@ def plot_results(
     path2save='./',
     base_name_series='series',
     benchmark_label='Benchmark',
+    window_hold=90,
 ):
     from matplotlib.colors import ListedColormap
 
@@ -48,9 +49,9 @@ def plot_results(
         target_cumsum.append(ts_target[-1] if len(ts_target) > 0 else 0)
 
     # Create time steps for x-axis
-    time_steps = np.arange(n_periods) * 90  # Assuming 90-day windows
+    time_steps = np.arange(n_periods) * window_hold
 
-    fig = plt.figure(figsize=(15, 10))
+    fig = plt.figure(figsize=(7.5, 5))
 
     # Top plot: Allocation heatmap
     ax_allocation = fig.add_subplot(2, 1, 1)
@@ -72,15 +73,15 @@ def plot_results(
     ax_allocation.set_yticks(range(n_assets))
     ax_allocation.set_yticklabels(list(columns))
 
-    # Add colorbar
-    cbar = plt.colorbar(im, ax=ax_allocation)
+    # Add colorbar positioned to the right to maintain alignment
+    cbar = plt.colorbar(im, ax=ax_allocation, orientation='vertical', fraction=0.046, pad=0.04)
     cbar.set_label('Portfolio Weight')
 
     # Bottom plot: Cumulative returns
     ax_returns = fig.add_subplot(2, 1, 2)
 
-    ax_returns.plot(time_steps, benchmark_cumsum, color='black', label=benchmark_label, linewidth=2, marker='o')
-    ax_returns.plot(time_steps, target_cumsum, color='red', label=name2plot if name2plot else 'Target portfolio', linewidth=2, marker='s')
+    ax_returns.plot(range(n_periods), benchmark_cumsum, color='black', label=benchmark_label, linewidth=2, marker='o')
+    ax_returns.plot(range(n_periods), target_cumsum, color='red', label=name2plot if name2plot else 'Target portfolio', linewidth=2, marker='s')
 
     ax_returns.set_title('Cumulative Returns vs Benchmark')
     ax_returns.set_xlabel('Time Step')
@@ -88,8 +89,69 @@ def plot_results(
     ax_returns.legend()
     ax_returns.grid(alpha=0.3)
 
+    # Align x-axis limits and ticks for both plots
+    ax_returns.set_xlim(-0.5, n_periods - 0.5)  # Match heatmap index-based limits
+    ax_returns.set_xticks(range(n_periods))
+    ax_returns.set_xticklabels([f"{step}" for step in time_steps])
+
     fig.tight_layout()
     fig.savefig(os.path.join(path2save, f"{base_name_series}_combined.jpg"))
+
+    # Generate individual images for each time period for GIF creation
+    for period_idx in range(n_periods):
+        fig_individual = plt.figure(figsize=(7.5, 5))
+
+        # Top plot: Allocation heatmap (up to current period)
+        ax_allocation = fig_individual.add_subplot(2, 1, 1)
+
+        # Show allocation only up to current period
+        current_allocation = allocation_matrix[:, :period_idx+1]
+
+        im = ax_allocation.imshow(current_allocation, cmap=cmap, aspect='auto', interpolation='nearest')
+
+        ax_allocation.set_xlabel('Time Step')
+        ax_allocation.set_ylabel('Assets')
+        ax_allocation.set_title(f"{name2plot if name2plot else 'Target portfolio'} Allocation (Period {period_idx+1})")
+
+        # Set x-axis ticks to show time steps up to current period
+        period_time_steps = time_steps[:period_idx+1]
+        ax_allocation.set_xticks(range(period_idx+1))
+        ax_allocation.set_xticklabels([f"{step}" for step in period_time_steps])
+
+        # Set y-axis ticks to show asset names
+        ax_allocation.set_yticks(range(n_assets))
+        ax_allocation.set_yticklabels(list(columns))
+
+        # Add colorbar
+        cbar = plt.colorbar(im, ax=ax_allocation, orientation='vertical', fraction=0.046, pad=0.04)
+        cbar.set_label('Portfolio Weight')
+
+        # Bottom plot: Cumulative returns (up to current period)
+        ax_returns = fig_individual.add_subplot(2, 1, 2)
+
+        current_periods = range(period_idx+1)
+        current_benchmark = benchmark_cumsum[:period_idx+1]
+        current_target = target_cumsum[:period_idx+1]
+
+        ax_returns.plot(current_periods, current_benchmark, color='black',
+                       label=benchmark_label, linewidth=2, marker='o')
+        ax_returns.plot(current_periods, current_target, color='red',
+                       label=name2plot if name2plot else 'Target portfolio', linewidth=2, marker='s')
+
+        ax_returns.set_title('Cumulative Returns vs Benchmark')
+        ax_returns.set_xlabel('Time Step')
+        ax_returns.set_ylabel('Cumulative Return')
+        ax_returns.legend()
+        ax_returns.grid(alpha=0.3)
+
+        # Set consistent axis limits and ticks
+        ax_returns.set_xlim(-0.5, period_idx + 0.5)
+        ax_returns.set_xticks(current_periods)
+        ax_returns.set_xticklabels([f"{step}" for step in period_time_steps])
+
+        fig_individual.tight_layout()
+        fig_individual.savefig(os.path.join(path2save, f"{base_name_series}{period_idx}.jpg"))
+        plt.close(fig_individual)  # Close to free memory
 
 
 def portfolio(returns, weights):
@@ -147,9 +209,12 @@ def print_stats(results, benchmark, include_header=True, return_data=False):
     items = results.items() if isinstance(results, dict) else results
     stats_rows = [(name, _compute_stats(series, benchmark)) for name, series in items]
 
-    header = '  '.join(
-        f"{col:>10}" if idx else f"{col:<10}"
-        for idx, col in enumerate(HEADER_COLUMNS)
+    # Calculate maximum strategy name length for proper alignment
+    max_name_length = max(len(name) for name, _ in stats_rows) if stats_rows else 10
+    strategy_width = max(max_name_length, len(HEADER_COLUMNS[0]))
+
+    header = f"{HEADER_COLUMNS[0]:<{strategy_width}}" + '  ' + '  '.join(
+        f"{col:>10}" for col in HEADER_COLUMNS[1:]
     )
     lines = []
     if include_header:
@@ -158,7 +223,7 @@ def print_stats(results, benchmark, include_header=True, return_data=False):
 
     for name, stats in stats_rows:
         formatted_stats = '  '.join(f"{value:>10.4f}" for value in stats)
-        lines.append(f"{name:<10}  {formatted_stats}")
+        lines.append(f"{name:<{strategy_width}}  {formatted_stats}")
 
     table_text = '\n'.join(lines)
     print(table_text)

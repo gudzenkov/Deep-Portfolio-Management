@@ -42,31 +42,51 @@ class HRPAgent:
 class AutoencoderAgent:
 
     def __init__(
-                     self, 
+                     self,
                      portfolio_size,
                      allow_short = True,
                      encoding_dim = 25
                  ):
-        
+
         self.portfolio_size = portfolio_size
         self.allow_short = allow_short
         self.encoding_dim = encoding_dim
-        
-        
-    def model(self):
+        self.autoencoder = self._build_model()
+
+
+    def _build_model(self):
         input_img = Input(shape=(self.portfolio_size, ))
         encoded = Dense(self.encoding_dim, activation='relu', kernel_regularizer=regularizers.l2(1e-6))(input_img)
         decoded = Dense(self.portfolio_size, activation= 'linear', kernel_regularizer=regularizers.l2(1e-6))(encoded)
         autoencoder = Model(input_img, decoded)
         autoencoder.compile(optimizer='adam', loss='mse')
         return autoencoder
-        
+
 
     def act(self, returns):
-        data = returns
-        autoencoder = self.model()
-        autoencoder.fit(data, data, shuffle=False, epochs=25, batch_size=32, verbose=False)
-        reconstruct = autoencoder.predict(data)
+        import tensorflow as tf
+        import warnings
+
+        # Suppress TensorFlow retracing warnings
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=".*retracing.*")
+
+            data = returns
+            # Reset model weights for each new training to avoid contamination
+            # Use the correct initializer import path
+            initializer = tf.keras.initializers.GlorotUniform()
+
+            new_weights = []
+            for w in self.autoencoder.weights:
+                if 'kernel' in w.name:
+                    new_weights.append(initializer(shape=w.shape).numpy())
+                else:
+                    new_weights.append(tf.zeros_like(w).numpy())
+
+            self.autoencoder.set_weights(new_weights)
+
+            self.autoencoder.fit(data, data, shuffle=False, epochs=25, batch_size=32, verbose=False)
+            reconstruct = self.autoencoder.predict(data, verbose=0)
 
         communal_information = []
 
@@ -98,13 +118,25 @@ class SmoothingAgent:
         self.forecast_horizon = forecast_horizon
 
     def act(self, timeseries):
+        import warnings
+        from statsmodels.tsa.base.tsa_model import ValueWarning
 
         optimal_weights = []
-        
+
         for asset in timeseries.columns:
             ts = timeseries[asset]
-            fit1 = Holt(ts).fit()
-            forecast = fit1.forecast(self.forecast_horizon)
+
+            # Create a proper datetime index with daily frequency to suppress warnings
+            if not isinstance(ts.index, pd.DatetimeIndex):
+                date_range = pd.date_range(start='2020-01-01', periods=len(ts), freq='D')
+                ts = pd.Series(ts.values, index=date_range)
+
+            # Suppress the specific statsmodels warnings about date index
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=ValueWarning)
+                fit1 = Holt(ts).fit()
+                forecast = fit1.forecast(self.forecast_horizon)
+
             prediction = forecast.values[-1] - forecast.values[0]
             optimal_weights.append(prediction)
 
