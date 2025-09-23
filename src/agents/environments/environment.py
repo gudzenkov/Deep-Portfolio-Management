@@ -2,16 +2,18 @@ import numpy as np
 import pandas as pd
 import os
 
-from utils import portfolio
+from ...utils.utils import portfolio
 
 
 class CryptoEnvironment:
 
     def __init__(self, prices = './data/crypto_portfolio.csv', capital = 1e6, n_assets = None, window_fit = 90):
-        # Convert relative path to absolute path based on this file's location
+        # Convert relative path to absolute path based on project root
         if not os.path.isabs(prices):
+            # Go up from src/agents/environments/ to project root
             current_dir = os.path.dirname(os.path.abspath(__file__))
-            self.prices = os.path.join(current_dir, prices)
+            project_root = os.path.join(current_dir, '..', '..', '..')
+            self.prices = os.path.join(project_root, prices)
         else:
             self.prices = prices
         self.capital = capital
@@ -104,12 +106,13 @@ class ETFEnvironment:
                        n_assets = None,
                        window_fit = 180):
 
-        # Convert relative paths to absolute paths based on this file's location
+        # Convert relative paths to absolute paths based on project root
         current_dir = os.path.dirname(os.path.abspath(__file__))
+        project_root = os.path.join(current_dir, '..', '..', '..')
 
-        self.volumes = volumes if os.path.isabs(volumes) else os.path.join(current_dir, volumes)
-        self.prices = prices if os.path.isabs(prices) else os.path.join(current_dir, prices)
-        self.returns = returns if os.path.isabs(returns) else os.path.join(current_dir, returns)
+        self.volumes = volumes if os.path.isabs(volumes) else os.path.join(project_root, volumes)
+        self.prices = prices if os.path.isabs(prices) else os.path.join(project_root, prices)
+        self.returns = returns if os.path.isabs(returns) else os.path.join(project_root, returns)
         self.capital = capital
         self.n_assets = n_assets
         self.window_fit = window_fit

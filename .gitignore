@@ -211,3 +211,5 @@ images/
 images_etf/
 images_crypto/
 
+# Claude
+.claude/settings.local.json

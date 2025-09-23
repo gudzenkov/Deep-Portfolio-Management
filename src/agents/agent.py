@@ -9,9 +9,9 @@ from keras import regularizers
 from keras.models import load_model
 
 from statsmodels.tsa.api import ExponentialSmoothing, SimpleExpSmoothing, Holt
-from utils import portfolio
+from ..utils.utils import portfolio
 
-from hrp_routines import *
+from ..routines.hrp_routines import *
 
 class HRPAgent:
 
