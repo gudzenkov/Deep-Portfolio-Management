@@ -1,6 +1,7 @@
 import numpy as np
+import polars as pl
 import pandas as pd
-from scipy.cluster.hierarchy import dendrogram, linkage        
+from scipy.cluster.hierarchy import dendrogram, linkage
 from scipy.cluster.hierarchy import cophenet
 from scipy.spatial.distance import pdist
 import pylab
@@ -62,19 +63,125 @@ def getRecBipart(cov, sortIx):
 
 
 def correlDist(corr):
-    # A distance matrix based on correlation, where 0<=d[i,j]<=1
-    # This is a proper distance metric
-    dist = ((1 - corr) / 2.)**.5  # distance matrix
+    """
+    Calculate distance matrix from correlation matrix.
+
+    CRITICAL: NO silent fallbacks - fails on invalid data.
+
+    Parameters:
+    -----------
+    corr : pd.DataFrame
+        Correlation matrix
+
+    Returns:
+    --------
+    pd.DataFrame
+        Distance matrix
+
+    Raises:
+    -------
+    ValueError
+        If correlation matrix contains NaN or invalid values
+    """
+    # Validate no NaN values
+    if corr.isnull().any().any():
+        raise ValueError("CRITICAL: NaN values in correlation matrix")
+
+    # Validate correlation range (allow small numerical errors)
+    corr_min = corr.values.min()
+    corr_max = corr.values.max()
+    if corr_min < -1.01 or corr_max > 1.01:
+        raise ValueError(f"CRITICAL: Correlation values outside [-1, 1]: min={corr_min}, max={corr_max}")
+
+    # Clip correlations slightly to avoid numerical issues with perfect correlations
+    corr_clipped = corr.clip(-0.999, 0.999)
+
+    # Calculate distance matrix
+    dist = ((1 - corr_clipped) / 2.)**.5
+
+    # Validate result
+    if dist.isnull().any().any():
+        raise ValueError("CRITICAL: NaN values in distance matrix")
+    if not np.isfinite(dist.values).all():
+        raise ValueError("CRITICAL: Non-finite values in distance matrix")
+
     return dist
 
 
 def getHRP(cov, corr):
-    # Construct a hierarchical portfolio
+    """
+    Construct hierarchical risk parity portfolio.
+
+    CRITICAL: NO silent fallbacks - validates all inputs and outputs.
+    Preserves index/column order from input.
+
+    Parameters:
+    -----------
+    cov : pd.DataFrame
+        Covariance matrix with asset names as index/columns
+    corr : pd.DataFrame
+        Correlation matrix with asset names as index/columns
+
+    Returns:
+    --------
+    pd.Series
+        Portfolio weights indexed by asset names in sorted order
+
+    Raises:
+    -------
+    ValueError
+        If inputs contain NaN, non-positive variances, or mismatched indices
+    """
+    # Validate inputs
+    if cov.isnull().any().any():
+        raise ValueError("CRITICAL: NaN values in covariance matrix")
+    if corr.isnull().any().any():
+        raise ValueError("CRITICAL: NaN values in correlation matrix")
+
+    # Validate indices match
+    if not (cov.index.tolist() == cov.columns.tolist()):
+        raise ValueError("CRITICAL: Covariance matrix index != columns")
+    if not (corr.index.tolist() == corr.columns.tolist()):
+        raise ValueError("CRITICAL: Correlation matrix index != columns")
+    if not (cov.index.tolist() == corr.index.tolist()):
+        raise ValueError(f"CRITICAL: Covariance index {cov.index.tolist()} != correlation index {corr.index.tolist()}")
+
+    # Create a working copy
+    cov_work = cov.copy()
+
+    # Validate and fix diagonal elements (variances must be positive)
+    for i in range(len(cov_work)):
+        if cov_work.iloc[i, i] <= 0:
+            raise ValueError(
+                f"CRITICAL: Non-positive variance for asset {cov_work.index[i]}: {cov_work.iloc[i, i]}"
+            )
+
+    # Calculate distance matrix
     dist = correlDist(corr)
+
+    # Hierarchical clustering
     link = linkage(dist, 'single')
-    #dn = sch.dendrogram(link, labels=cov.index.values, label_rotation=90)
-    #plt.show()
+
+    # Get quasi-diagonal ordering
     sortIx = getQuasiDiag(link)
-    sortIx = corr.index[sortIx].tolist()
-    hrp = getRecBipart(cov, sortIx)
+
+    # Map indices to asset names
+    sorted_assets = corr.index[sortIx].tolist()
+
+    # Recursive bisection to get weights
+    hrp = getRecBipart(cov_work, sorted_assets)
+
+    # Validate output
+    if hrp.isnull().any():
+        raise ValueError("CRITICAL: NaN values in HRP weights")
+    if not np.isfinite(hrp.values).all():
+        raise ValueError("CRITICAL: Non-finite values in HRP weights")
+
+    # Validate all input assets have weights
+    if not set(hrp.index) == set(cov.index):
+        raise ValueError(
+            f"CRITICAL: HRP weights missing assets. Input: {set(cov.index)}, Output: {set(hrp.index)}"
+        )
+
+    # Return weights sorted by original index order
     return hrp.sort_index()

@@ -12,7 +12,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 # Environment and agents
-from src.agents.environments.environment import ETFEnvironment, CryptoEnvironment
+from src.environments.environment import ETFEnvironment, CryptoEnvironment
 from src.agents.agent import (
     MinVarianceAgent,
     MaxSharpeAgent,

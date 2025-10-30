@@ -56,7 +56,7 @@ def check_metal_support():
     else:
         print("❌ No GPU devices found")
         print("\nTroubleshooting steps:")
-        print("1. Install tensorflow-metal: pip install tensorflow-metal")
+        print("1. Install tensorflow-metal: uv add tensorflow-metal")
         print("2. Restart Python kernel")
         print("3. Check TensorFlow version compatibility")
 

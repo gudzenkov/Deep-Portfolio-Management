@@ -15,6 +15,7 @@ import imageio.v2 as imageio
 import glob
 from PIL import Image
 
+STABLECOINS = ['USDT', 'USDC', 'DAI', 'BUSD', 'TUSD', 'USDP', 'USDD', 'GUSD', 'FRAX']
 
 # Set matplotlib configuration
 current_cmap = matplotlib.cm.get_cmap()
@@ -23,10 +24,10 @@ current_cmap.set_bad(color='red')
 
 def plot_strategy_analysis(strategy_key, benchmark_key, results_by_strategy,
                          strategy_labels, cumulative_returns, asset_names,
-                         WINDOW_HOLD):
+                         WINDOW_HOLD, generate_images=False, allow_short=False):
     """
     Shows BOTH cumulative comparison AND allocation heatmap as main display.
-    Also generates time-series images for GIF creation.
+    Optionally generates time-series images for GIF creation.
     Order: cumulative comparison (top), allocation heatmap (bottom).
 
     Parameters:
@@ -45,6 +46,8 @@ def plot_strategy_analysis(strategy_key, benchmark_key, results_by_strategy,
         List of asset names for labeling
     WINDOW_HOLD : int
         Window size for holding period
+    generate_images : bool, optional
+        Whether to generate individual time-series images for GIF creation (default: False)
     """
     strategy_data = results_by_strategy[strategy_key]
 
@@ -52,14 +55,15 @@ def plot_strategy_analysis(strategy_key, benchmark_key, results_by_strategy,
     if not strategy_data['actions']:
         return
 
-    # Get image directory for saving
-    image_dir = strategy_data['image_dir']
-    if not image_dir:
-        return
+    # Get image directory for saving (only if generating images)
+    if generate_images:
+        image_dir = strategy_data['image_dir']
+        if not image_dir:
+            return
 
-    path2save = f'./images/{image_dir}/'
-    if not os.path.exists(path2save):
-        os.makedirs(path2save)
+        path2save = f'./images/{image_dir}/'
+        if not os.path.exists(path2save):
+            os.makedirs(path2save)
 
     # Calculate data for visualization
     benchmark_series = results_by_strategy[benchmark_key]['returns']
@@ -72,72 +76,59 @@ def plot_strategy_analysis(strategy_key, benchmark_key, results_by_strategy,
     # Create allocation matrix for heatmap
     allocation_matrix = np.array(target_balances).T  # Shape: (n_assets, n_periods)
 
-    # Calculate cumulative returns for all periods
-    benchmark_cumsum = []
-    target_cumsum = []
+    # Use the full daily cumulative returns that are passed in
+    benchmark_cumsum = cumulative_returns[benchmark_key]
+    target_cumsum = cumulative_returns[strategy_key]
 
-    for i in range(n_periods):
-        ts_benchmark = np.array([item for sublist in benchmark_series[: i + 1] for item in sublist]).cumsum()
-        ts_target = np.array([item for sublist in target_series[: i + 1] for item in sublist]).cumsum()
-        benchmark_cumsum.append(ts_benchmark[-1] if len(ts_benchmark) > 0 else 0)
-        target_cumsum.append(ts_target[-1] if len(ts_target) > 0 else 0)
-
-    # Create time steps for x-axis
-    time_steps = np.arange(n_periods) * WINDOW_HOLD
+    # Create time steps for x-axis (daily)
+    time_steps = np.arange(len(benchmark_cumsum))
 
     # MAIN DISPLAY: BOTH cumulative comparison AND allocation heatmap
-    fig = plt.figure(figsize=(7.5, 5))
+    fig = plt.figure(figsize=(14, 8))
 
-    # TOP PLOT: Cumulative comparison
+    # TOP PLOT: Cumulative comparison with DAILY data
     ax_returns = fig.add_subplot(2, 1, 1)
 
-    # Calculate alignment with global cumulative returns
-    benchmark_data = cumulative_returns[benchmark_key]
-    strategy_data_global = cumulative_returns[strategy_key]
-    period_indices = np.arange(0, len(benchmark_data), WINDOW_HOLD)[:n_periods]
-
+    # Plot daily cumulative returns
     ax_returns.plot(
         time_steps,
-        benchmark_data[period_indices],
+        benchmark_cumsum,
         label=strategy_labels[benchmark_key],
         linestyle='--',
         linewidth=2.0,
-        color='black',
-        marker='o'
+        color='gold'
     )
     ax_returns.plot(
         time_steps,
-        strategy_data_global[period_indices],
+        target_cumsum,
         label=strategy_labels[strategy_key],
-        linewidth=1.8,
-        marker='s'
+        linewidth=1.5
     )
     ax_returns.set_title(f"Cumulative Return Comparison: {strategy_labels[strategy_key]}")
     ax_returns.set_xlabel('Time Step')
     ax_returns.set_ylabel('Cumulative Return')
-    ax_returns.legend()
+    ax_returns.legend(loc='upper left', ncol=2)
     ax_returns.grid(alpha=0.3)
-
-    # Align x-axis ticks and limits
-    ax_returns.set_xticks(range(0, time_steps[-1] + WINDOW_HOLD, WINDOW_HOLD))
-    ax_returns.set_xticklabels([f"{step}" for step in range(0, time_steps[-1] + WINDOW_HOLD, WINDOW_HOLD)])
-    ax_returns.set_xlim(-WINDOW_HOLD//2, time_steps[-1] + WINDOW_HOLD//2)
 
     # BOTTOM PLOT: Allocation heatmap
     ax_allocation = fig.add_subplot(2, 1, 2)
 
-    # Create colormap
+    # Create colormap with appropriate scale
     cmap = plt.cm.viridis
-    im = ax_allocation.imshow(allocation_matrix, cmap=cmap, aspect='auto', interpolation='nearest')
+    vmin, vmax = (-1, 1) if allow_short else (0, 1)
+    im = ax_allocation.imshow(allocation_matrix, cmap=cmap, aspect='auto',
+                              interpolation='nearest', vmin=vmin, vmax=vmax)
 
     # Set labels and ticks
-    ax_allocation.set_xlabel('Time Step')
+    ax_allocation.set_xlabel('Rebalancing Period (Time Steps)')
     ax_allocation.set_ylabel('Assets')
     ax_allocation.set_title(f"{strategy_labels[strategy_key]} Portfolio Allocation Over Time")
 
-    # Set x-axis ticks to show time steps
+    # Set x-axis ticks to show rebalancing period time steps
+    # Calculate the time step at which each rebalancing occurs
+    rebalance_steps = [i * WINDOW_HOLD for i in range(n_periods)]
     ax_allocation.set_xticks(range(n_periods))
-    ax_allocation.set_xticklabels([f"{step}" for step in time_steps])
+    ax_allocation.set_xticklabels([f"{step}" for step in rebalance_steps])
 
     # Set y-axis ticks to show asset names
     ax_allocation.set_yticks(range(n_assets))
@@ -148,68 +139,80 @@ def plot_strategy_analysis(strategy_key, benchmark_key, results_by_strategy,
     cbar.set_label('Portfolio Weight')
 
     fig.tight_layout()
-    plt.show()
+    # Show plot only in interactive mode
+    import sys
+    if hasattr(sys, 'ps1') or 'marimo' in sys.modules:
+        plt.show()
+    else:
+        plt.close()  # Close to free memory in non-interactive mode
 
-    # Generate individual images for each time period for GIF creation
-    # Order: cumulative comparison (top), allocation heatmap (bottom)
-    base_name_series = 'series'
+    # Generate individual images for each time period for GIF creation (optional)
+    if generate_images:
+        # Order: cumulative comparison (top), allocation heatmap (bottom)
+        base_name_series = 'series'
+        cmap = plt.cm.viridis  # Define colormap for consistency
 
-    for period_idx in range(n_periods):
-        fig_individual = plt.figure(figsize=(7.5, 5))
+        for period_idx in range(n_periods):
+            fig_individual = plt.figure(figsize=(7.5, 5))
 
-        # TOP PLOT: Cumulative returns (up to current period)
-        ax_returns = fig_individual.add_subplot(2, 1, 1)
+            # TOP PLOT: Cumulative returns (up to current period)
+            ax_returns = fig_individual.add_subplot(2, 1, 1)
 
-        current_periods = range(period_idx+1)
-        current_benchmark = benchmark_cumsum[:period_idx+1]
-        current_target = target_cumsum[:period_idx+1]
-        period_time_steps = time_steps[:period_idx+1]
+            # Calculate the day range for this period
+            current_day = (period_idx + 1) * WINDOW_HOLD
+            days_to_plot = min(current_day, len(benchmark_cumsum))
 
-        ax_returns.plot(current_periods, current_benchmark, color='black',
-                       label=strategy_labels[benchmark_key], linewidth=2, marker='o')
-        ax_returns.plot(current_periods, current_target, color='red',
-                       label=strategy_labels[strategy_key], linewidth=2, marker='s')
+            current_days = np.arange(days_to_plot)
+            current_benchmark = benchmark_cumsum[:days_to_plot]
+            current_target = target_cumsum[:days_to_plot]
 
-        ax_returns.set_title(f'Cumulative Returns vs Benchmark (Period {period_idx+1})')
-        ax_returns.set_xlabel('Time Step')
-        ax_returns.set_ylabel('Cumulative Return')
-        ax_returns.legend()
-        ax_returns.grid(alpha=0.3)
+            ax_returns.plot(current_days, current_benchmark, color='gold',
+                           label=strategy_labels[benchmark_key], linewidth=2)
+            ax_returns.plot(current_days, current_target, color='red',
+                           label=strategy_labels[strategy_key], linewidth=2)
 
-        # Set consistent axis limits and ticks
-        ax_returns.set_xlim(-0.5, period_idx + 0.5)
-        ax_returns.set_xticks(current_periods)
-        ax_returns.set_xticklabels([f"{step}" for step in period_time_steps])
+            ax_returns.set_title(f'Cumulative Returns vs Benchmark (Time Step {days_to_plot})')
+            ax_returns.set_xlabel('Time Step')
+            ax_returns.set_ylabel('Cumulative Return')
+            ax_returns.legend()
+            ax_returns.grid(alpha=0.3)
 
-        # BOTTOM PLOT: Allocation heatmap (up to current period)
-        ax_allocation = fig_individual.add_subplot(2, 1, 2)
+            # Set consistent axis limits
+            ax_returns.set_xlim(-5, days_to_plot + 5)
 
-        # Show allocation only up to current period
-        current_allocation = allocation_matrix[:, :period_idx+1]
+            # BOTTOM PLOT: Allocation heatmap (up to current period)
+            ax_allocation = fig_individual.add_subplot(2, 1, 2)
 
-        im = ax_allocation.imshow(current_allocation, cmap=cmap, aspect='auto', interpolation='nearest')
+            # Show allocation only up to current period
+            current_allocation = allocation_matrix[:, :period_idx+1]
 
-        ax_allocation.set_xlabel('Time Step')
-        ax_allocation.set_ylabel('Assets')
-        ax_allocation.set_title(f"{strategy_labels[strategy_key]} Portfolio Allocation")
+            im = ax_allocation.imshow(current_allocation, cmap=cmap, aspect='auto',
+                                     interpolation='nearest', vmin=vmin, vmax=vmax)
 
-        # Set x-axis ticks to show time steps up to current period
-        ax_allocation.set_xticks(range(period_idx+1))
-        ax_allocation.set_xticklabels([f"{step}" for step in period_time_steps])
+            ax_allocation.set_xlabel('Rebalancing Period (Time Steps)')
+            ax_allocation.set_ylabel('Assets')
+            ax_allocation.set_title(f"{strategy_labels[strategy_key]} Portfolio Allocation")
 
-        # Set y-axis ticks to show asset names
-        ax_allocation.set_yticks(range(n_assets))
-        ax_allocation.set_yticklabels(list(asset_names))
+            # Set x-axis ticks to show rebalancing time steps up to current period
+            current_rebalance_steps = [i * WINDOW_HOLD for i in range(period_idx+1)]
+            ax_allocation.set_xticks(range(period_idx+1))
+            ax_allocation.set_xticklabels([f"{step}" for step in current_rebalance_steps])
 
-        # Add colorbar
-        cbar = plt.colorbar(im, ax=ax_allocation, orientation='vertical', fraction=0.046, pad=0.04)
-        cbar.set_label('Portfolio Weight')
+            # Set y-axis ticks to show asset names
+            ax_allocation.set_yticks(range(n_assets))
+            ax_allocation.set_yticklabels(list(asset_names))
 
-        fig_individual.tight_layout()
-        fig_individual.savefig(os.path.join(path2save, f"{base_name_series}{period_idx}.jpg"))
-        plt.close(fig_individual)  # Close to free memory
+            # Add colorbar
+            cbar = plt.colorbar(im, ax=ax_allocation, orientation='vertical', fraction=0.046, pad=0.04)
+            cbar.set_label('Portfolio Weight')
 
-    print(f"Generated combined plot and {n_periods} time-series images for {strategy_labels[strategy_key]}")
+            fig_individual.tight_layout()
+            fig_individual.savefig(os.path.join(path2save, f"{base_name_series}{period_idx}.jpg"))
+            plt.close(fig_individual)  # Close to free memory
+
+        # print(f"Generated combined plot and {n_periods} time-series images for {strategy_labels[strategy_key]}")
+    # else:
+        # print(f"Generated combined plot for {strategy_labels[strategy_key]}")
 
 
 def plot_cumulative_comparison(strategy_key, benchmark_key, results_by_strategy,
@@ -252,7 +255,7 @@ def plot_cumulative_comparison(strategy_key, benchmark_key, results_by_strategy,
         label=strategy_labels[benchmark_key],
         linestyle='--',
         linewidth=2.0,
-        color='black',
+        color='gold',
         marker='o',
     )
     plt.plot(
@@ -274,7 +277,12 @@ def plot_cumulative_comparison(strategy_key, benchmark_key, results_by_strategy,
     )
     plt.xlim(-WINDOW_HOLD // 2, time_steps[-1] + WINDOW_HOLD // 2)
 
-    plt.show()
+    # Show plot only in interactive mode
+    import sys
+    if hasattr(sys, 'ps1') or 'marimo' in sys.modules:
+        plt.show()
+    else:
+        plt.close()  # Close to free memory in non-interactive mode
 
 
 def plot_results(benchmark_returns, strategy_returns, strategy_actions, n_assets,
@@ -345,7 +353,7 @@ def plot_results(benchmark_returns, strategy_returns, strategy_actions, n_assets
         current_strategy = strategy_cumsum[:period_idx + 1]
         period_time_steps = time_steps[:period_idx + 1]
 
-        ax_returns.plot(current_periods, current_benchmark, color='black',
+        ax_returns.plot(current_periods, current_benchmark, color='gold',
                        label=benchmark_label, linewidth=2, marker='o')
         ax_returns.plot(current_periods, current_strategy, color='red',
                        label=name2plot, linewidth=2, marker='s')
@@ -398,7 +406,7 @@ def plot_results(benchmark_returns, strategy_returns, strategy_actions, n_assets
 
     all_periods = range(n_periods)
 
-    ax_returns.plot(all_periods, benchmark_cumsum, color='black',
+    ax_returns.plot(all_periods, benchmark_cumsum, color='gold',
                    label=benchmark_label, linewidth=2, marker='o')
     ax_returns.plot(all_periods, strategy_cumsum, color='red',
                    label=name2plot, linewidth=2, marker='s')
@@ -539,6 +547,141 @@ def create_all_strategy_gifs(results_by_strategy, strategy_labels,
 
     print("GIF generation complete!")
     return created_gifs
+
+
+def plot_returns_distribution(returns_data, plot_type='assets', benchmark_key=None,
+                             figsize=None, bins=100, show_normal=True, alpha=0.6, use_log_scale=True, exclude_stablecoins=True):
+    """
+    Plot returns distribution for assets or strategies with statistical overlays.
+
+    Parameters:
+    -----------
+    returns_data : dict
+        Dictionary mapping asset/strategy names to returns arrays
+    plot_type : str
+        Type of plot - 'assets' or 'strategies' (default: 'assets')
+    benchmark_key : str, optional
+        Key for benchmark comparison (only used with plot_type='strategies')
+    figsize : tuple, optional
+        Figure size (auto-calculated if None)
+    bins : int
+        Number of histogram bins (default: 100)
+    show_normal : bool
+        Whether to overlay normal distribution (default: True)
+    alpha : float
+        Transparency of histograms (default: 0.6)
+    use_log_scale : bool
+        Whether to convert returns to log scale for better distribution analysis (default: True)
+    exclude_stablecoins : bool
+        Whether to exclude stablecoins from the analysis (default: False)
+    """
+    from scipy import stats
+
+    if not returns_data:
+        print("No returns data provided")
+        return
+
+    # Filter out stablecoins if requested
+    if exclude_stablecoins:
+        returns_data = {name: data for name, data in returns_data.items()
+                       if name not in STABLECOINS}
+        if not returns_data:
+            print("No data remaining after excluding stablecoins")
+            return
+
+    n_items = len(returns_data)
+
+    # Calculate grid layout
+    n_cols = min(3, n_items)
+    n_rows = (n_items + n_cols - 1) // n_cols
+
+    # Auto-calculate figure size
+    if figsize is None:
+        figsize = (5 * n_cols, 4 * n_rows)
+
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=figsize)
+
+    # Handle single plot case
+    if n_items == 1:
+        axes = np.array([axes])
+    axes = axes.flatten() if n_items > 1 else axes
+
+    for idx, (name, returns) in enumerate(returns_data.items()):
+        ax = axes[idx] if n_items > 1 else axes[0]
+
+        # Convert to numpy array and remove any NaN/inf
+        returns_array = np.array(returns, dtype=float)
+        returns_array = returns_array[np.isfinite(returns_array)]
+
+        # Convert to log returns if requested (better for distribution analysis)
+        if use_log_scale:
+            returns_array = np.log(1 + returns_array)
+            returns_array = returns_array[np.isfinite(returns_array)]  # Remove any inf from log(0)
+
+        if len(returns_array) == 0:
+            ax.text(0.5, 0.5, f'No valid data for {name}',
+                   ha='center', va='center', transform=ax.transAxes)
+            continue
+
+        # Calculate statistics
+        mean_ret = np.mean(returns_array)
+        std_ret = np.std(returns_array)
+        skew = stats.skew(returns_array)
+        kurt = stats.kurtosis(returns_array)
+
+        # Plot histogram
+        n, bins_array, patches = ax.hist(returns_array, bins=bins, alpha=alpha,
+                                        density=True, color='steelblue',
+                                        edgecolor='black', linewidth=0.5)
+
+        # Overlay normal distribution if requested
+        if show_normal and std_ret > 0:
+            x_range = np.linspace(returns_array.min(), returns_array.max(), 100)
+            normal_dist = stats.norm.pdf(x_range, mean_ret, std_ret)
+            ax.plot(x_range, normal_dist, 'r--', linewidth=2,
+                   label='Normal', alpha=0.8)
+
+        # Add KDE
+        if len(returns_array) > 1 and std_ret > 0:
+            kde = stats.gaussian_kde(returns_array)
+            x_range = np.linspace(returns_array.min(), returns_array.max(), 100)
+            ax.plot(x_range, kde(x_range), 'g-', linewidth=2,
+                   label='KDE', alpha=0.8)
+
+        # Add vertical line at mean
+        ax.axvline(mean_ret, color='orange', linestyle='--',
+                  linewidth=2, label=f'Mean: {mean_ret:.4f}')
+
+        # Set x-axis range to 3 sigmas
+        x_min = mean_ret - 3 * std_ret
+        x_max = mean_ret + 3 * std_ret
+        ax.set_xlim(x_min, x_max)
+
+        # Title and labels
+        ax.set_title(f'{name}\n\u03bc={mean_ret:.4f}, \u03c3={std_ret:.4f}\n'
+                    f'Skew={skew:.2f}, Kurt={kurt:.2f}', fontsize=10)
+        ax.set_xlabel('Log Returns' if use_log_scale else 'Returns')
+        ax.set_ylabel('Density')
+        ax.legend(fontsize=8, loc='best')
+        ax.grid(alpha=0.3)
+
+    # Hide unused subplots
+    for idx in range(n_items, len(axes)):
+        axes[idx].set_visible(False)
+
+    title = f'{plot_type.capitalize()} Returns Distribution'
+    if plot_type == 'strategies' and benchmark_key:
+        title += f' (vs {benchmark_key})'
+
+    fig.suptitle(title, fontsize=14, fontweight='bold', y=0.995)
+    fig.tight_layout()
+
+    # Show plot only in interactive mode
+    import sys
+    if hasattr(sys, 'ps1') or 'marimo' in sys.modules:
+        plt.show()
+    else:
+        plt.close()
 
 
 def create_gif_from_images(image_dir, name, output_path=None, duration=0.5):

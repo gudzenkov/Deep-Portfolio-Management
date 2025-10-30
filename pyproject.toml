@@ -28,23 +28,22 @@ dependencies = [
     # Core scientific computing
     "numpy",
     "pandas",
-
+    "polars",
     # Machine Learning
     "scikit-learn",
     "scipy",
-
     # Deep Learning (with Apple Metal GPU support)
     "tensorflow",
     "tensorflow-metal; sys_platform == 'darwin' and platform_machine == 'arm64'",
-
     # Statistical Analysis
     "statsmodels",
-
     # Visualization
     "matplotlib",
-
     # Utilities
     "imageio",
+    "marimo[recommended]",
+    "anthropic>=0.68.0",
+    "requests",
 ]
 
 [project.optional-dependencies]
@@ -68,8 +67,8 @@ all = [
     "deep-portfolio-management[dev,gpu]"
 ]
 
-[tool.uv]
-dev-dependencies = [
+[dependency-groups]
+dev = [
     "jupyter",
     "notebook",
     "ipykernel",
@@ -78,12 +77,19 @@ dev-dependencies = [
     "flake8",
     "isort",
     "hatchling",
+    "python-lsp-server",
 ]
 
 [project.urls]
 Homepage = "https://github.com/Rachnog/Deep-Portfolio-Management"
 Repository = "https://github.com/Rachnog/Deep-Portfolio-Management"
 Issues = "https://github.com/Rachnog/Deep-Portfolio-Management/issues"
+
+[project.scripts]
+# Combined startup for Marimo + Claude ACP (like npm run dev)
+dev = "scripts.marimo:main"
+# Alternative names
+start = "scripts.marimo:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["."]
